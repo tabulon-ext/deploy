@@ -69,6 +69,91 @@
   roles:
     - { role: local-ansistrano }
 
+- name: When deploying with release cleanup enabled
+  hosts: all
+  vars:
+    ansistrano_deploy_to: "/tmp/cleanup-my-app.com"
+  pre_tasks:
+    - name: Set the first fixed release version
+      set_fact:
+        ansistrano_release_version: "20000101000000Z"
+        ansistrano_keep_releases: 1
+  roles:
+    - { role: local-ansistrano }
+
+- name: And deploying a newer release with release cleanup enabled
+  hosts: all
+  vars:
+    ansistrano_deploy_to: "/tmp/cleanup-my-app.com"
+  pre_tasks:
+    - name: Set the second fixed release version
+      set_fact:
+        ansistrano_release_version: "20000101000001Z"
+        ansistrano_keep_releases: 1
+  roles:
+    - { role: local-ansistrano }
+
+- name: Then only the newest release should remain
+  hosts: all
+  vars:
+    ansistrano_deploy_to: "/tmp/cleanup-my-app.com"
+  tasks:
+    - name: Assert the oldest release was removed
+      stat:
+        path: "{{ ansistrano_deploy_to }}/releases/20000101000000Z"
+      register: old_release
+
+    - name: Assert the newest release still exists
+      stat:
+        path: "{{ ansistrano_deploy_to }}/releases/20000101000001Z"
+      register: new_release
+
+    - name: Assert current points to the newest release
+      stat:
+        path: "{{ ansistrano_deploy_to }}/current"
+      register: current_release
+
+    - name: Assert old release was removed and newest release kept
+      assert:
+        that:
+          - old_release.stat.exists is defined and not old_release.stat.exists
+          - new_release.stat.exists is defined and new_release.stat.exists
+          - current_release.stat.islnk is defined and current_release.stat.islnk
+          - current_release.stat.lnk_target == "./releases/20000101000001Z"
+
+- name: When deploying fails before symlink
+  hosts: all
+  vars:
+    ansistrano_release_version: "99999999999999Z"
+    ansistrano_deploy_to: "/tmp/my-app.com"
+    ansistrano_after_setup_tasks_file: "{{ playbook_dir }}/tasks/create-shared-paths.yml"
+    ansistrano_after_update_code_tasks_file: "{{ playbook_dir }}/tasks/create-internal-paths.yml"
+    ansistrano_before_symlink_tasks_file: "{{ playbook_dir }}/tasks/fail-before-symlink.yml"
+    ansistrano_shared_paths:
+      - blah
+      - foo/bar
+      - xxx/yyy/zzz
+    ansistrano_shared_files:
+      - test.txt
+      - files/test.txt
+  ignore_errors: yes
+  roles:
+    - { role: local-ansistrano }
+
+- name: Then the failed release should be cleaned up
+  hosts: all
+  vars:
+    ansistrano_deploy_to: "/tmp/my-app.com"
+    ansistrano_release_version: "99999999999999Z"
+  tasks:
+    - name: Assert failed release path does not exist
+      stat:
+        path: "{{ ansistrano_deploy_to }}/releases/{{ ansistrano_release_version }}"
+      register: st
+    - debug:
+        msg: "Failed release path was cleaned up"
+      when: st.stat.exists is defined and not st.stat.exists
+
 # Tests for rsync strategy with "current" via rsync (instead of the default symlink)
 - name: When deploying with rsync current strategy
   hosts: all
